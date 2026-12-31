@@ -48,6 +48,7 @@ fn patch_settings_for(s: &mut Settings, v: &Value, model: &str) -> Result<(), st
         .ok_or_else(|| invalid("Нужен объект настроек"))?;
     const ALLOWED: &[&str] = &[
         "wake_enabled",
+        "openai_compat_base",
         "wake_interrupt",
         "voice_barge_in",
         "ignore_mentions",
@@ -637,7 +638,7 @@ pub async fn profile(State(app): State<App>, Json(mut p): Json<Profile>) -> Resp
         if p.llm_engine.is_empty() && !p.llm_plugin.is_empty() {
             p.llm_engine = p.llm_plugin.clone();
         }
-        if matches!(p.llm_engine.as_str(), "" | "openai" | "chatgpt" | "gemini" | "grok" | "local") {
+        if matches!(p.llm_engine.as_str(), "" | "openai" | "chatgpt" | "gemini" | "grok" | "openai_compat" | "local") {
             p.llm_plugin.clear();
         } else {
             p.llm_plugin = p.llm_engine.clone();

@@ -1025,6 +1025,10 @@ pub struct Settings {
     #[serde(deserialize_with = "nd")]
     pub gemini_keys: Vec<String>,
     pub grok_key: String,
+    /// Адрес своего OpenAI-совместимого сервера (например https://api.proxyapi.ru/v1).
+    pub openai_compat_base: String,
+    /// Ключ своего OpenAI-совместимого сервера.
+    pub openai_compat_key: String,
     pub chatgpt: Value,
     pub chatgpt_accounts: Vec<crate::chatgpt_accounts::Account>,
     pub chatgpt_active: String,
@@ -1285,6 +1289,8 @@ impl Default for Settings {
             gemini_key: String::new(),
             gemini_keys: vec![],
             grok_key: String::new(),
+            openai_compat_base: String::new(),
+            openai_compat_key: String::new(),
             chatgpt: Value::Object(Map::new()),
             chatgpt_accounts: vec![], chatgpt_active: String::new(), chatgpt_auto_switch: false,
             chatgpt_voice_transport: ChatGptVoiceTransport::Auto,

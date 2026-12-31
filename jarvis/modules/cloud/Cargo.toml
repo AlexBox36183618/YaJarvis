@@ -9,6 +9,7 @@ default = []
 openai = ["reqwest/multipart"]
 gemini = []
 grok = []
+openai_compat = []
 elevenlabs = ["reqwest/multipart"]
 
 [dependencies]

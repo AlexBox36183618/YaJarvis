@@ -69,6 +69,7 @@ const defaultStt = { elevenlabs: "scribe_v2", openai: "gpt-4o-mini-transcribe", 
 const defaultTts = { elevenlabs: "eleven_flash_v2_5", openai: "gpt-4o-mini-tts", gemini: "gemini-3.1-flash-tts-preview" };
 const textProviders = [
   ["openai", "OpenAI"], ["chatgpt", "ChatGPT по подписке"], ["gemini", "Google Gemini"], ["grok", "xAI Grok"],
+  ["openai_compat", "Свой сервер"],
 ];
 const defaultTextProviders = [
   ["", "Автовыбор (OpenAI / Gemini / Grok / ChatGPT)"],

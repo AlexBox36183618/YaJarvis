@@ -7,14 +7,14 @@ use std::time::Duration;
 
 fn snapshot(s:&Settings,service:&str)->Value {
     match service {
-        "openai"=>json!(s.openai_key),"grok"=>json!(s.grok_key),"yandex"=>json!(s.yandex_token),
+        "openai"=>json!(s.openai_key),"grok"=>json!(s.grok_key),"yandex"=>json!(s.yandex_token),"openai_compat"=>json!(s.openai_compat_key),
         "gemini"=>json!([s.gemini_key,s.gemini_keys]),"elevenlabs"=>json!([s.elevenlabs_key,s.eleven_keys]),_=>Value::Null,
     }
 }
 fn assign(s:&mut Settings,service:&str,key:String){
     let auto_select = !key.is_empty();
     match service {
-        "openai"=>s.openai_key=key,"grok"=>s.grok_key=key,
+        "openai"=>s.openai_key=key,"grok"=>s.grok_key=key,"openai_compat"=>s.openai_compat_key=key,
         "yandex"=>{let was=s.home_connected("yandex");s.yandex_token=key;if !was && s.home_connected("yandex"){s.home_use.remove("yandex");}},
         "gemini"=>{
             if key.is_empty(){s.gemini_key.clear();s.gemini_keys.clear();}
@@ -32,13 +32,13 @@ fn assign(s:&mut Settings,service:&str,key:String){
 pub async fn put(State(app):State<App>,Json(v):Json<Value>)->Response {
     let Some(values)=v.as_object().filter(|v|v.len()==1)else{return bad("Нужно одно подключение");};
     let (service,value)=values.iter().next().unwrap();
-    if !["openai","gemini","grok","elevenlabs","yandex"].contains(&service.as_str()){return bad("Неизвестное подключение");}
+    if !["openai","gemini","grok","elevenlabs","yandex","openai_compat"].contains(&service.as_str()){return bad("Неизвестное подключение");}
     let Some(key)=value.as_str()else{return bad("Ключ должен быть строкой");};let key=key.trim().to_string();
     let before=app.store.with(|s|snapshot(s,service));
     if !key.is_empty(){
         let capability=if service=="yandex"{"yandexhome"}else{service.as_str()};
         let provider=match app.plugins.provider(capability){Ok(p)=>p,Err(e)=>return bad(e)};
-        let params=if service=="yandex"{json!({"op":"settings.validate","token":key})}else{json!({"op":"settings.validate","key":key})};
+        let params=if service=="yandex"{json!({"op":"settings.validate","token":key})}else if service=="openai_compat"{json!({"op":"settings.validate","key":key,"base":app.store.with(|s|s.openai_compat_base.clone())})}else{json!({"op":"settings.validate","key":key})};
         let timeout = if service == "gemini" { Duration::from_secs(25) } else { Duration::from_secs(20) };
         if let Err(e)=provider.request(capability,params,timeout).await{return bad(e);}
     }
