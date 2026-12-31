@@ -50,8 +50,12 @@ test("словарь STT сохраняется с обрезкой пробел
 test("свой OpenAI-совместимый сервер попадает в «Мозг» по builtin_text, а не по голосовым спискам", () => {
   const has = (pluginsInfo) => llmOptions([], "", pluginsInfo).some(([id]) => id === "openai_compat");
   assert.equal(has({ builtin: ["openai"], builtin_text: ["openai_compat"] }), true);
-  assert.equal(has({ builtin: ["openai"] }), false);
+  // Ядро прислало пустой список — пункт скрыт (провайдер выключен намеренно).
+  assert.equal(has({ builtin: ["openai"], builtin_text: [] }), false);
+  // Поля нет вообще (старое ядро) — работает запас панели, пункт не должен исчезать.
+  assert.equal(has({ builtin: ["openai"] }), true);
   assert.deepEqual(embeddedTextProviders({ builtin_text: ["openai_compat"] }), ["openai_compat"]);
-  assert.deepEqual(embeddedTextProviders(undefined), []);
+  assert.deepEqual(embeddedTextProviders({ builtin_text: [] }), []);
+  assert.deepEqual(embeddedTextProviders(undefined), ["openai_compat"]);
 });
 

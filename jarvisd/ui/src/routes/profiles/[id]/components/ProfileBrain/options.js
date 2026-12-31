@@ -1,4 +1,4 @@
-import { S, classicEnabled, voiceEnabled } from "#state/panelState.js";
+import { BUILTIN_TEXT, S, classicEnabled, voiceEnabled } from "#state/panelState.js";
 import { pluginModels, usesOpenAiModel } from "../profileDraft.js";
 
 const engines = [
@@ -103,11 +103,13 @@ export function liveDelegateOptions(profile, plugins = []) {
     current, `${current} (недоступен)`);
 }
 
-/** Встроенные текстовые провайдеры ядра (свой OpenAI-совместимый сервер): голосовыми они не являются. */
-export const embeddedTextProviders = (plugins) => (Array.isArray(plugins?.builtin_text) ? plugins.builtin_text : []);
+/**
+ * Встроенные текстовые провайдеры. Ядро прислало список (пусть пустой) — верим ядру;
+ * поля нет вовсе (старое ядро) — используем запас панели, чтобы пункт не исчезал.
+ */
+export const embeddedTextProviders = (plugins) => (Array.isArray(plugins?.builtin_text) ? plugins.builtin_text : BUILTIN_TEXT);
 
-/** Голосовые провайдеры — как раньше, свой сервер — по отдельному списку ядра. */
-const textProviderEnabled = (id, plugins) => voiceEnabled(id) || embeddedTextProviders(plugins).includes(id);
+const textProviderEnabled = (id, plugins) => embeddedTextProviders(plugins).includes(id) || voiceEnabled(id);
 
 function providerOptions(builtins, plugins = [], current, { prefix = [], suffix = [], available = voiceEnabled } = {}) {
   const options = builtins.flatMap(([id, name]) => {

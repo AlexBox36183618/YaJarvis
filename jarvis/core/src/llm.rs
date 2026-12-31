@@ -13,8 +13,10 @@ fn configured<'a>(s:&'a Settings,id:&str)->&'a str {
     }
 }
 
-pub const MEMORY_PROVIDERS: [&str; 3] = ["chatgpt", "gemini", "openai"];
+pub const MEMORY_PROVIDERS: [&str; 4] = ["chatgpt", "gemini", "openai", "openai_compat"];
 pub const GEMINI_TEXT_MODEL: &str = "gemini-3.8-flash";
+/// Модель своего OpenAI-совместимого сервера, когда в профиле модель не указана.
+pub const COMPAT_DEFAULT_MODEL: &str = "deepseek/deepseek-v4.1-flash";
 /// Запасная текстовая модель Gemini: лёгкая и обычно свободная, когда основная перегружена (#81).
 pub const GEMINI_TEXT_FALLBACK: &str = "gemini-3.5-flash-lite";
 /// Сколько ждём один текстовый ответ Gemini, когда спросить больше некого.
@@ -113,6 +115,14 @@ pub fn memory_model<'a>(settings: &'a Settings, provider: &str) -> &'a str {
     if provider == "gemini" {
         return if use_selected && selected.starts_with("gemini-") { selected } else { GEMINI_TEXT_MODEL };
     }
+    if provider == "openai_compat" {
+        // Свой сервер: модель из настроек памяти, иначе модель провайдера по умолчанию.
+        // Модели ChatGPT сюда передавать нельзя — их сервер не знает.
+        let selected = selected.trim();
+        return if use_selected && !selected.is_empty() && !crate::settings::BACKEND_MODELS.contains(&selected) {
+            selected
+        } else { COMPAT_DEFAULT_MODEL };
+    }
     if use_selected && crate::settings::BACKEND_MODELS.contains(&selected.as_str()) {
         selected
     } else {
@@ -138,7 +148,11 @@ async fn with_answer_limit<F: std::future::Future>(limit: Duration, f: F) -> F::
 
 /// Модель для конспекта: выбранная, а если она недавно не успела, быстрая того же сервиса.
 fn memory_model_now(settings: &Settings, provider: &str, slow: &mut Overloaded, now: std::time::Instant) -> String {
-    let fast = if provider == "gemini" { GEMINI_TEXT_MODEL } else { crate::settings::BACKEND_MODELS[0] };
+    let fast = match provider {
+        "gemini" => GEMINI_TEXT_MODEL,
+        "openai_compat" => COMPAT_DEFAULT_MODEL,
+        _ => crate::settings::BACKEND_MODELS[0],
+    };
     let models = vec![memory_model(settings, provider).to_string(), fast.to_string()];
     slow.skip(models, now, MEMORY_SLOW_REST).swap_remove(0)
 }
@@ -360,7 +374,7 @@ async fn ask_inner(host:&Host,s:&Settings,p:&Profile,instructions:&str,history:&
                 .await
                 .map(|r| AskReply { text: r.text, close_dialog: r.close_dialog });
         }
-        let id=if !configured(s,preferred).is_empty(){preferred}else{["openai","gemini","grok"].into_iter().find(|id|!configured(s,id).is_empty()).unwrap_or("chatgpt")};
+        let id=if !configured(s,preferred).is_empty(){preferred}else{["openai","gemini","grok","openai_compat"].into_iter().find(|id|!configured(s,id).is_empty()).unwrap_or("chatgpt")};
         if id=="chatgpt" {
             if !crate::chatgpt::signed_in(&s.chatgpt){return Err("Добавьте API-ключ или войдите в ChatGPT в «Подключениях»".into());}
             let auth=host.provider(id)?.request("auth.token",Value::Null,Duration::from_secs(20)).await?;
@@ -386,7 +400,7 @@ async fn ask_inner(host:&Host,s:&Settings,p:&Profile,instructions:&str,history:&
     let model=match id {
         "gemini"=>gemini_models.first().map(String::as_str).unwrap_or(GEMINI_TEXT_MODEL),
         "grok"=>if requested.starts_with("grok-"){requested}else{"grok-4-1-fast-non-reasoning"},
-        "openai_compat"=>if requested.is_empty(){"deepseek/deepseek-v4.1-flash"}else{requested},
+        "openai_compat"=>if requested.is_empty(){COMPAT_DEFAULT_MODEL}else{requested},
         _=>if requested.is_empty(){crate::settings::BACKEND_MODELS[0]}else{requested},
     };
     let mut input:Vec<Value>=history.iter().map(|t|json!({"role":t.role,"content":t.content})).collect();
