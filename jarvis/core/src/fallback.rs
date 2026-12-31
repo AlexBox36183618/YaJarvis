@@ -45,6 +45,7 @@ fn setup(s: &Settings, p: &Profile) -> u64 {
     let mut h = DefaultHasher::new();
     serde_json::to_string(p).unwrap_or_default().hash(&mut h);
     (&s.openai_key, &s.gemini_key, &s.gemini_keys, &s.grok_key, &s.elevenlabs_key, &s.chatgpt_active).hash(&mut h);
+    (&s.openai_compat_key, &s.openai_compat_base).hash(&mut h);
     h.finish()
 }
 

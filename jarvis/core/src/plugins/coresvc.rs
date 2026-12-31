@@ -144,7 +144,9 @@ impl CoreServices {
         }
         let service = match id {
             "yandexhome"=>"yandex",
-            "homeassistant" | "xiaomi" | "smartlife" | "youtube" | "chatgpt" | "openai" | "gemini" | "grok" | "elevenlabs" => id,
+            // Встроенные провайдеры обязаны получать здесь сетевой маршрут: без него панель
+            // не сохранит ключ («у плагина нет доступа к этому сервису ядра»).
+            "homeassistant" | "xiaomi" | "smartlife" | "youtube" | "chatgpt" | "openai" | "gemini" | "grok" | "elevenlabs" | "openai_compat" => id,
             _ => "",
         };
         if service.is_empty() {
@@ -290,6 +292,25 @@ pub fn b64(b: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Каждый встроенный провайдер обязан получать от ядра сетевой маршрут. Без этого
+    /// сохранение ключа в панели отвечает «у плагина нет доступа к этому сервису ядра» (#openai_compat).
+    #[test]
+    fn every_embedded_provider_gets_a_network_route() {
+        let dir = std::env::temp_dir().join(format!("jarvis-coresvc-{}", crate::settings::rand_hex(6)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open(dir.join("settings.json")).unwrap();
+        let svc = CoreServices { store: store.clone(), proxy: Proxy::new(store), data_dir: dir.clone(), info: Box::new(|| json!({})), official: Box::new(|_| true) };
+        let ids = crate::plugins::modules::EMBEDDED_VOICE_IDS
+            .iter()
+            .chain(crate::plugins::modules::EMBEDDED_TEXT_IDS.iter())
+            .copied();
+        for id in ids {
+            let route = svc.call(id, "network", &json!({})).unwrap_or_else(|e| panic!("{id}: {e}"));
+            assert!(route.is_object(), "{id}: маршрут не объект");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn base64_like_go() {

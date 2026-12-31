@@ -386,7 +386,7 @@ async fn ask_inner(host:&Host,s:&Settings,p:&Profile,instructions:&str,history:&
     let model=match id {
         "gemini"=>gemini_models.first().map(String::as_str).unwrap_or(GEMINI_TEXT_MODEL),
         "grok"=>if requested.starts_with("grok-"){requested}else{"grok-4-1-fast-non-reasoning"},
-        "openai_compat"=>if requested.is_empty(){"deepseek-chat"}else{requested},
+        "openai_compat"=>if requested.is_empty(){"deepseek/deepseek-v4.1-flash"}else{requested},
         _=>if requested.is_empty(){crate::settings::BACKEND_MODELS[0]}else{requested},
     };
     let mut input:Vec<Value>=history.iter().map(|t|json!({"role":t.role,"content":t.content})).collect();
