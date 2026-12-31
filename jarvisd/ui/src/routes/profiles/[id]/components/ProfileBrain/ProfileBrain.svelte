@@ -29,7 +29,7 @@
     ["xhigh", "Очень долго (Gemini 4 Neon/Hydrogen)"],
     ["auto", "По умолчанию модели"],
   ];
-  const llmPlaceholders = { gemini: "gemini-3.8-flash", grok: "grok-4-1-fast-non-reasoning" };
+  const llmPlaceholders = { gemini: "gemini-3.8-flash", grok: "grok-4-1-fast-non-reasoning", openai_compat: "deepseek/deepseek-v4.1-flash" };
   const defaultAgentPresets = [
     { id: "gemini-3.8-flash", name: "Gemini 3.8 Flash (Interactions)", description: "Агент с серверной памятью (работает на бесплатных ключах; при лимите поиска отвечает без поиска)" },
     { id: "deep-research-preview-04-2026", name: "Deep Research (нужен Billing)", description: "Глубокое исследование (недоступно на бесплатном API — нужен биллинг Google Cloud)" },
