@@ -58,6 +58,12 @@
 
 ```powershell
 # Windows (PowerShell)
+> **Это форк, а не отдельный проект.** Он существует ради одной правки:
+> встроенного OpenAI-совместимого провайдера (`openai_compat`), которого в основном
+> репозитории нет и быть не может — там такие модели подключают плагином сообщества.
+> Всё остальное — диалог, голос, дом, плагины, панель — живёт из upstream без изменений.
+> Назначение, отличия и порядок обновления: [`docs/openai_compat.ru.md`](docs/openai_compat.ru.md#зачем-этот-форк).
+
 irm https://github.com/newfpv/YaJarvis/releases/latest/download/install.ps1 | iex
 ```
 
