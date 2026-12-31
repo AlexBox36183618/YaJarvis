@@ -1883,6 +1883,15 @@ pub fn llm_missing(host: &Host, s: &Settings, p: &Profile) -> String {
             }
         }
         id @ ("openai" | "live" | "gemini" | "grok") => key_missing(host, s, id),
+        // Свой OpenAI-совместимый сервер — встроенный движок, а не плагин: нужен только ключ,
+        // иначе ядро отвечало «Включите текстовый плагин openai_compat».
+        "openai_compat" => {
+            if s.openai_compat_key.is_empty() {
+                "Добавьте адрес и ключ своего сервера в «Подключениях»".into()
+            } else {
+                String::new()
+            }
+        }
         id => {
             if host.supports_chat(id) {
                 String::new()
@@ -9583,6 +9592,14 @@ mod tests {
         p.llm_engine = "llm-p".into();
         p.stt_engine = "missing-stt".into();
         assert!(super::profile_missing(&host, &s, &p).contains("missing-stt"));
+        // Свой OpenAI-совместимый сервер: без ключа просим ключ, с ключом профиль готов.
+        p.stt_engine = "stt-p".into();
+        p.llm_engine = "openai_compat".into();
+        p.llm_plugin = "".into();
+        assert!(super::profile_missing(&host, &s, &p).contains("ключ"), "свой сервер без ключа");
+        let mut ready = super::Settings::default();
+        ready.openai_compat_key = "sk-test".into();
+        assert_eq!(super::profile_missing(&host, &ready, &p), "", "свой сервер с ключом");
         host.stop_all().await;
         std::fs::remove_dir_all(dir).unwrap();
     }
