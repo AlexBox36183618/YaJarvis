@@ -617,7 +617,7 @@ impl Provider {
                     let mut body = params["body"].clone();
                     body["stream"] = json!(true);
                     Ok(client
-                        .post(compat_url(params, "v1/chat/completions")?)
+                        .post(compat_url(&params, "v1/chat/completions")?)
                         .header("Accept", "text/event-stream")
                         .json(&body))
                 }
