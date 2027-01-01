@@ -455,7 +455,7 @@ pub(crate) fn player_volume() -> Option<(i64, i64)> {
     Some((percent, if is_alice_available() { 10 } else { 20 }))
 }
 
-#[cfg(feature = "lua")]
+#[cfg(any(feature = "lua", unix, test))]
 fn checked_player_volume(
     pct: i64,
     expected: i64,
@@ -470,7 +470,11 @@ fn checked_player_volume(
     }
     let step = if whole_steps { 10 } else { 5 };
     let target = (pct + step / 2) / step * step;
-    if current != expected || target == current || (night_limited && target > current) {
+    // После перехода с шага 5% на 10% прежние 15% нельзя превратить в 20%
+    // при команде «тише» или повторном сообщении о том же уровне.
+    if current != expected || target == current || target.cmp(&current) != pct.cmp(&current)
+        || (night_limited && target > current)
+    {
         return Ok(Some(current));
     }
     write(target).map(Some)
@@ -491,6 +495,43 @@ pub(crate) fn sync_player_volume(pct: i64, expected: i64) -> Result<Option<i64>,
     checked_player_volume(pct, expected, speaker_percent(), whole_steps, limited, |target| {
         apply_volume_percent_locked(target, whole_steps)
     })
+}
+
+/// На телефоне при подключении может быть 100%, а на колонке 15%. Пока
+/// шкалы не совпали, шаг «тише» не должен сделать колонку громче.
+#[cfg(any(unix, test))]
+fn phone_target(current: i64, previous_phone: i64, requested: i64) -> i64 {
+    if requested == previous_phone { return current; }
+    if requested == 0 { return 0; }
+    if current.abs_diff(previous_phone) <= 5 {
+        if requested < previous_phone { requested.min(current) } else { requested.max(current) }
+    } else {
+        (current + (requested - previous_phone).clamp(-10, 10)).clamp(0, 100)
+    }
+}
+
+/// Только подтверждённая запись даёт право на последующий возврат.
+/// Не вызываем volume_changed, иначе изменение уйдёт обратно на телефон.
+#[cfg(unix)]
+pub(crate) fn sync_bt_volume(
+    pct: i64, previous_phone: Option<i64>, expected: Option<i64>, allowed: impl FnOnce() -> bool,
+) -> Option<(i64, i64)> {
+    let night = NIGHT_ACTIVE.get().is_some_and(|night| night());
+    let limited = night && !NIGHT_VOLUME.lock().unwrap().dismissed;
+    let _write = VOLUME_WRITE.try_lock().ok()?;
+    if is_alarm_vol_active() || is_announce_vol_active() || is_muted() || is_ducked()
+        || VOL.lock().unwrap().busy { return None; }
+    let current = speaker_percent()?;
+    let whole = is_alice_available();
+    let pct = previous_phone.map_or(pct, |prev| phone_target(current, prev, pct));
+    let mut written = None;
+    checked_player_volume(pct, expected.unwrap_or(current), Some(current), whole, limited, |target| {
+        if !allowed() { return Ok(current); }
+        let applied = apply_volume_percent_locked(target, whole)?;
+        written = Some((current, applied));
+        Ok(applied)
+    }).ok()?;
+    written
 }
 
 fn apply_volume_percent(pct: i64) -> Result<i64, String> {
@@ -583,6 +624,9 @@ pub fn update_live_volume(level_0_10: f64) {
     if level_0_10.is_finite() {
         let clamped = level_0_10.clamp(0.0, 10.0);
         *LIVE_VOL.lock().unwrap() = Some((clamped, Instant::now()));
+        if !is_alarm_vol_active() && !is_announce_vol_active() && !is_ducked() {
+            remember_bt_gain(direct_master_pct_f(clamped), None);
+        }
         static LAST_LIVE_PCT: LazyLock<Mutex<Option<i64>>> = LazyLock::new(Mutex::default);
         let pct = ((clamped * 2.0).round() * 5.0) as i64;
         let prev = LAST_LIVE_PCT.lock().unwrap().replace(pct);
@@ -670,6 +714,10 @@ fn service_volume_changed(pct: i64) {
 /// Громкость поменял человек: синхронизация дома и событие плагинам. Приглушение под разговор
 /// сюда не приходит, а подъём будильника пропускаем.
 fn volume_changed(pct: i64) {
+    #[cfg(unix)]
+    if !is_alarm_vol_active() && !is_announce_vol_active() {
+        crate::bluetooth::media::local_change(pct);
+    }
     crate::multiroom::house::on_local_volume_changed(pct);
     let Some(emit) = VOLUME_EVENT.get() else { return };
     if is_alarm_vol_active() {
@@ -901,6 +949,9 @@ fn mini1_set_arg(arg: &str) -> Result<i64, String> {
 }
 
 fn amixer_bin() -> &'static str {
+    // В дочернем процессе теста Bluetooth весь аудиотракт подменён через PATH.
+    #[cfg(all(test, target_os = "linux"))]
+    if std::env::var_os("JARVIS_TEST_BLUETOOTH_DIR").is_some() { return "amixer"; }
     static BIN: OnceLock<&'static str> = OnceLock::new();
     BIN.get_or_init(|| {
         ["/system/workdir/bin/amixer", "/usr/bin/amixer", "/bin/amixer"]
@@ -1263,22 +1314,56 @@ pub fn duck_end() {
 /// Выставить Master одним запуском amixer и сразу узнать, какой процент получился
 /// (amixer печатает новое состояние; округление до шага регулятора видно только там).
 fn amixer_set_read(value: &str) -> Result<Option<i64>, String> {
-    if crate::mini1::has_master() {
-        return mini1_set_arg(value).map(|s| Some(crate::mini1::pct(s)));
+    let state = if crate::mini1::has_master() {
+        Some((crate::mini1::pct(mini1_set_arg(value)?), None))
+    } else {
+        let out = run_amixer(&["sset", "Master", value])?;
+        parse_master(&String::from_utf8_lossy(&out.stdout))
+    };
+    if let Some((pct, db)) = state {
+        remember_bt_gain(pct, db);
+    } else if let Some(pct) = value.strip_suffix('%').and_then(|v| v.parse().ok()) {
+        remember_bt_gain(pct, None);
     }
-    let out = run_amixer(&["sset", "Master", value])?;
-    Ok(parse_master(&String::from_utf8_lossy(&out.stdout)).map(|(pct, _)| pct))
+    Ok(state.map(|(pct, _)| pct))
 }
 
 fn amixer_set(args: &[&str]) -> Result<(), String> {
-    if crate::mini1::has_master() {
-        let arg = args.first().copied().ok_or("пустая команда громкости")?;
-        return mini1_set_arg(arg).map(|_| ());
+    let [value] = args else { return Err("нужна одна команда громкости".into()) };
+    amixer_set_read(value).map(|_| ())
+}
+
+// A2DP идёт мимо ALSA Master. Один коэффициент на весь выход вместо второй
+// регулировки через AVRCP. У микшера нет ни D-Bus, ни процессов на кадр.
+static BT_GAIN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
+
+fn bt_gain(pct: i64, db: Option<f64>) -> u32 {
+    if pct <= 0 { return 0; }
+    let db = db.filter(|v| v.is_finite()).unwrap_or_else(|| softvol_db(pct));
+    (32768.0 * 10_f64.powf(db.min(0.0) / 20.0)).round() as u32
+}
+
+fn remember_bt_gain(pct: i64, db: Option<f64>) {
+    BT_GAIN.store(bt_gain(pct, db), Ordering::Release);
+}
+
+/// Читаем реальный Master при открытии и в фоновом потоке. Если за время
+/// чтения пользователь уже выставил другой уровень, оставляем его.
+#[cfg(unix)]
+pub(crate) fn refresh_bt_gain() {
+    let prev = BT_GAIN.load(Ordering::Acquire);
+    if let Some((pct, db)) = master_state() {
+        let _ = BT_GAIN.compare_exchange(prev, bt_gain(pct, db), Ordering::AcqRel, Ordering::Acquire);
     }
-    let mut full = Vec::with_capacity(2 + args.len());
-    full.extend_from_slice(&["sset", "Master"]);
-    full.extend_from_slice(args);
-    run_amixer(&full).map(|_| ())
+}
+
+#[cfg(unix)]
+pub(crate) fn bt_output_gain() -> u32 {
+    if is_muted() { return 0; }
+    match BT_GAIN.load(Ordering::Acquire) {
+        u32::MAX => bt_gain(35, None),
+        gain => gain,
+    }
 }
 
 static SAVED_VOLUME: OnceLock<PathBuf> = OnceLock::new();
@@ -2745,6 +2830,40 @@ pcm.dmix_spk {
         assert_eq!(parse_master(out), Some((55, Some(-23.0))));
         assert_eq!(parse_master("  Mono: Playback 64 [25%]\n"), Some((25, None)));
         assert_eq!(parse_master("nothing"), None);
+    }
+
+    #[test]
+    fn lowering_a_loud_source_does_not_raise_a_quiet_station() {
+        assert_eq!(phone_target(15, 100, 90), 5);
+        assert_eq!(phone_target(70, 40, 0), 0);
+        assert_eq!(phone_target(15, 90, 100), 25);
+        assert_eq!(phone_target(45, 45, 70), 70);
+        for station in (0..=100).step_by(5) {
+            for from in 0..=100 {
+                for to in 0..=100 {
+                    let requested = phone_target(station, from, to);
+                    for whole in [false, true] {
+                        let result = checked_player_volume(requested, station, Some(station), whole, false, Ok)
+                            .unwrap().unwrap();
+                        assert!((0..=100).contains(&result));
+                        assert!(from < to || result <= station);
+                        assert!(from > to || result >= station);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a2dp_gain_tracks_master_without_amplifying() {
+        assert_eq!(bt_gain(0, Some(0.0)), 0);
+        assert_eq!(bt_gain(100, None), 32768);
+        assert_eq!(bt_gain(100, Some(6.0)), 32768);
+        assert_eq!(bt_gain(80, Some(-20.0)), 3277);
+        assert_eq!(bt_gain(55, Some(f64::NAN)), bt_gain(55, None));
+        for pct in 1..=100 {
+            assert!(bt_gain(pct, None) > bt_gain(pct - 1, None));
+        }
     }
 
     #[test]
