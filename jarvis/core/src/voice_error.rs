@@ -283,6 +283,7 @@ pub fn provider_display(provider: &str) -> &'static str {
         "openai" | "live" => "OpenAI",
         "grok" => "Grok",
         "elevenlabs" | "eleven_realtime" => "ElevenLabs",
+        "openai_compat" => "Свой сервер",
         "classic" => "Джарвис",
         _ => "AI",
     }
@@ -295,6 +296,7 @@ fn provider_spoken(provider: &str) -> &'static str {
         "openai" | "live" => "Опен Эй Ай",
         "grok" => "Грок",
         "elevenlabs" | "eleven_realtime" => "Элевен Лабс",
+        "openai_compat" => "свой сервер",
         "classic" => "Джарвис",
         _ => "нейросеть",
     }
@@ -307,6 +309,7 @@ fn provider_spoken_genitive(provider: &str) -> &'static str {
         "openai" | "live" => "Опен Эй Ай",
         "grok" => "Грока",
         "elevenlabs" | "eleven_realtime" => "Элевен Лабс",
+        "openai_compat" => "своего сервера",
         "classic" => "Джарвиса",
         _ => "сервиса",
     }
@@ -747,6 +750,14 @@ pub fn classify(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Свой сервер должен называться по-человечески, а не «нейросеть»/«AI».
+    #[test]
+    fn own_server_has_a_human_name_in_spoken_errors() {
+        assert_eq!(provider_display("openai_compat"), "Свой сервер");
+        assert_eq!(provider_spoken("openai_compat"), "свой сервер");
+        assert_eq!(provider_spoken_genitive("openai_compat"), "своего сервера");
+    }
 
     #[test]
     fn chatgpt_voice_and_unknown_limits_are_not_gemini_windows() {

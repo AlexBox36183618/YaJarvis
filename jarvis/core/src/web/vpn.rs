@@ -80,6 +80,17 @@ fn select_probes(s: &Settings, youtube_available: bool) -> Vec<Probe> {
             header: Some(("xi-api-key", s.elevenlabs_key.clone())),
         });
     }
+    if !s.openai_compat_key.is_empty() {
+        let raw = s.openai_compat_base.trim().trim_end_matches('/');
+        let raw = if raw.is_empty() { "https://api.proxyapi.ru" } else { raw };
+        let base = raw.strip_suffix("/v1").unwrap_or(raw);
+        probes.push(Probe {
+            id: "openai_compat",
+            route_svc: "openai_compat",
+            url: format!("{base}/v1/models"),
+            header: Some(("Authorization", format!("Bearer {}", s.openai_compat_key))),
+        });
+    }
     if youtube_available {
         probes.push(Probe {
             id: "youtube",

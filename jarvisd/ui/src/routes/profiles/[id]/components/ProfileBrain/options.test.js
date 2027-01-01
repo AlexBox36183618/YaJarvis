@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { profilePayload } from "../profileDraft.js";
-import { liveDelegateOptions } from "./options.js";
+import { embeddedTextProviders, liveDelegateOptions, llmOptions } from "./options.js";
 
 const plugin = { id: "hermes-agent", name: "Hermes Agent" };
 const profile = { name: "Тест", engine: "chatgpt", llm_plugin: "other", llm_engine: "other" };
@@ -45,4 +45,16 @@ test("словарь STT сохраняется с обрезкой пробел
   assert.equal(saved.stt_vocabulary, "WLED, Теппо");
   const live = { ...saved, engine: "gemini", mode: "live" };
   assert.equal(profilePayload(live, models).stt_vocabulary, "WLED, Теппо");
+});
+
+test("свой OpenAI-совместимый сервер попадает в «Мозг» по builtin_text, а не по голосовым спискам", () => {
+  const has = (pluginsInfo) => llmOptions([], "", pluginsInfo).some(([id]) => id === "openai_compat");
+  assert.equal(has({ builtin: ["openai"], builtin_text: ["openai_compat"] }), true);
+  // Ядро прислало пустой список — пункт скрыт (провайдер выключен намеренно).
+  assert.equal(has({ builtin: ["openai"], builtin_text: [] }), false);
+  // Поля нет вообще (старое ядро) — работает запас панели, пункт не должен исчезать.
+  assert.equal(has({ builtin: ["openai"] }), true);
+  assert.deepEqual(embeddedTextProviders({ builtin_text: ["openai_compat"] }), ["openai_compat"]);
+  assert.deepEqual(embeddedTextProviders({ builtin_text: [] }), []);
+  assert.deepEqual(embeddedTextProviders(undefined), ["openai_compat"]);
 });

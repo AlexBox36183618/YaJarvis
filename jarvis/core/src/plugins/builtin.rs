@@ -192,7 +192,7 @@ impl Builtin {
         });
         match id {
             "chatgpt" => Ok(Arc::new(Self::ChatGpt(ChatGpt::new(services)))),
-            "openai" | "gemini" | "grok" | "elevenlabs" => {
+            "openai" | "gemini" | "grok" | "elevenlabs" | "openai_compat" => {
                 Ok(Arc::new(Self::Cloud(Cloud::new(id, services)?)))
             }
             _ => Err(format!("Встроенный провайдер «{id}» не найден")),

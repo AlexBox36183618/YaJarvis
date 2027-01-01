@@ -3,6 +3,10 @@ use super::Manifest;
 
 pub const EMBEDDED_VOICE_IDS: &[&str] = &["chatgpt", "openai", "gemini", "grok", "elevenlabs"];
 
+/// Встроенные текстовые провайдеры: плагин для них не нужен, но в голосовых списках
+/// панели их нет — там только `EMBEDDED_VOICE_IDS`.
+pub const EMBEDDED_TEXT_IDS: &[&str] = &["openai_compat"];
+
 pub const OFFICIAL_RUST_IDS: &[&str] = &[
     "homeassistant", "smartlife", "xiaomi", "vpn", "youtube", "training", "vosk",
 ];
@@ -19,7 +23,7 @@ pub fn built_in(id: &str) -> bool {
 }
 
 pub fn is_embedded(id: &str) -> bool {
-    EMBEDDED_VOICE_IDS.contains(&id)
+    EMBEDDED_VOICE_IDS.contains(&id) || EMBEDDED_TEXT_IDS.contains(&id)
 }
 
 pub fn official_rust(id: &str) -> bool {
@@ -53,4 +57,23 @@ pub fn archive(id: &str) -> Result<Vec<u8>, String> {
     zip.write_all(&serde_json::to_vec_pretty(&m).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
     Ok(zip.finish().map_err(|e| e.to_string())?.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Встроенный провайдер обязан: считаться встроенным (ядро не ищет плагин),
+    /// быть зарезервированным за ядром и НЕ попадать в голосовые списки панели.
+    #[test]
+    fn embedded_providers_need_no_plugin_and_are_reserved() {
+        for id in EMBEDDED_TEXT_IDS {
+            assert!(is_embedded(id), "{id}: ядро будет искать плагин");
+            assert!(crate::plugin_voice::RESERVED.contains(id), "{id}: не зарезервирован");
+            assert!(!EMBEDDED_VOICE_IDS.contains(id), "{id}: не должен быть голосовым");
+        }
+        for id in EMBEDDED_VOICE_IDS {
+            assert!(is_embedded(id), "{id}: голосовой провайдер должен быть встроенным");
+        }
+    }
 }

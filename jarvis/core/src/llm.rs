@@ -8,12 +8,15 @@ fn configured<'a>(s:&'a Settings,id:&str)->&'a str {
         "openai"=>&s.openai_key,
         "gemini"=>if !s.gemini_key.is_empty(){&s.gemini_key}else{s.gemini_keys.first().map(String::as_str).unwrap_or("")},
         "grok"=>&s.grok_key,
+        "openai_compat"=>&s.openai_compat_key,
         _=>""
     }
 }
 
-pub const MEMORY_PROVIDERS: [&str; 3] = ["chatgpt", "gemini", "openai"];
+pub const MEMORY_PROVIDERS: [&str; 4] = ["chatgpt", "gemini", "openai", "openai_compat"];
 pub const GEMINI_TEXT_MODEL: &str = "gemini-3.8-flash";
+/// Модель своего OpenAI-совместимого сервера, когда в профиле модель не указана.
+pub const COMPAT_DEFAULT_MODEL: &str = "deepseek/deepseek-v4.1-flash";
 /// Запасная текстовая модель Gemini: лёгкая и обычно свободная, когда основная перегружена (#81).
 pub const GEMINI_TEXT_FALLBACK: &str = "gemini-3.5-flash-lite";
 /// Сколько ждём один текстовый ответ Gemini, когда спросить больше некого.
@@ -112,6 +115,14 @@ pub fn memory_model<'a>(settings: &'a Settings, provider: &str) -> &'a str {
     if provider == "gemini" {
         return if use_selected && selected.starts_with("gemini-") { selected } else { GEMINI_TEXT_MODEL };
     }
+    if provider == "openai_compat" {
+        // Свой сервер: модель из настроек памяти, иначе модель провайдера по умолчанию.
+        // Модели ChatGPT сюда передавать нельзя — их сервер не знает.
+        let selected = selected.trim();
+        return if use_selected && !selected.is_empty() && !crate::settings::BACKEND_MODELS.contains(&selected) {
+            selected
+        } else { COMPAT_DEFAULT_MODEL };
+    }
     if use_selected && crate::settings::BACKEND_MODELS.contains(&selected.as_str()) {
         selected
     } else {
@@ -137,7 +148,11 @@ async fn with_answer_limit<F: std::future::Future>(limit: Duration, f: F) -> F::
 
 /// Модель для конспекта: выбранная, а если она недавно не успела, быстрая того же сервиса.
 fn memory_model_now(settings: &Settings, provider: &str, slow: &mut Overloaded, now: std::time::Instant) -> String {
-    let fast = if provider == "gemini" { GEMINI_TEXT_MODEL } else { crate::settings::BACKEND_MODELS[0] };
+    let fast = match provider {
+        "gemini" => GEMINI_TEXT_MODEL,
+        "openai_compat" => COMPAT_DEFAULT_MODEL,
+        _ => crate::settings::BACKEND_MODELS[0],
+    };
     let models = vec![memory_model(settings, provider).to_string(), fast.to_string()];
     slow.skip(models, now, MEMORY_SLOW_REST).swap_remove(0)
 }
@@ -300,7 +315,7 @@ async fn send_llm_request(
 }
 
 pub(crate) fn subscription_profile(host: &Host, p: &Profile) -> Option<Profile> {
-    if !p.is_classic() || matches!(p.effective_llm_engine(), "" | "chatgpt" | "openai" | "gemini" | "grok" | "local") {
+    if !p.is_classic() || matches!(p.effective_llm_engine(), "" | "chatgpt" | "openai" | "gemini" | "grok" | "openai_compat" | "local") {
         return None;
     }
     let model = host.subscription_model(p.effective_llm_engine())?;
@@ -322,7 +337,7 @@ async fn ask_inner(host:&Host,s:&Settings,p:&Profile,instructions:&str,history:&
     if explicit == "local" {
         return Err("Локальный режим: текстовая модель отключена".into());
     }
-    if !explicit.is_empty() && !matches!(explicit, "openai" | "live" | "chatgpt" | "gemini" | "grok") {
+    if !explicit.is_empty() && !matches!(explicit, "openai" | "live" | "chatgpt" | "gemini" | "grok" | "openai_compat") {
         // В классическом профиле модель выбирает панель (пусто — модель из настроек плагина).
         // В живом режиме llm_model — это модель OpenAI для разговора, плагину её не передаём.
         let model = if p.is_classic() { p.llm_model.as_str() } else { "" };
@@ -345,6 +360,7 @@ async fn ask_inner(host:&Host,s:&Settings,p:&Profile,instructions:&str,history:&
                 "openai" => "Добавьте ключ OpenAI в «Подключениях»",
                 "gemini" => "Добавьте ключ Gemini в «Подключениях»",
                 "grok" => "Добавьте ключ Grok в «Подключениях»",
+                "openai_compat" => "Добавьте адрес и ключ своего сервера в «Подключениях»",
                 _ => "Добавьте API-ключ в «Подключениях»",
             }.into());
         }
@@ -358,7 +374,7 @@ async fn ask_inner(host:&Host,s:&Settings,p:&Profile,instructions:&str,history:&
                 .await
                 .map(|r| AskReply { text: r.text, close_dialog: r.close_dialog });
         }
-        let id=if !configured(s,preferred).is_empty(){preferred}else{["openai","gemini","grok"].into_iter().find(|id|!configured(s,id).is_empty()).unwrap_or("chatgpt")};
+        let id=if !configured(s,preferred).is_empty(){preferred}else{["openai","gemini","grok","openai_compat"].into_iter().find(|id|!configured(s,id).is_empty()).unwrap_or("chatgpt")};
         if id=="chatgpt" {
             if !crate::chatgpt::signed_in(&s.chatgpt){return Err("Добавьте API-ключ или войдите в ChatGPT в «Подключениях»".into());}
             let auth=host.provider(id)?.request("auth.token",Value::Null,Duration::from_secs(20)).await?;
@@ -384,6 +400,7 @@ async fn ask_inner(host:&Host,s:&Settings,p:&Profile,instructions:&str,history:&
     let model=match id {
         "gemini"=>gemini_models.first().map(String::as_str).unwrap_or(GEMINI_TEXT_MODEL),
         "grok"=>if requested.starts_with("grok-"){requested}else{"grok-4-1-fast-non-reasoning"},
+        "openai_compat"=>if requested.is_empty(){COMPAT_DEFAULT_MODEL}else{requested},
         _=>if requested.is_empty(){crate::settings::BACKEND_MODELS[0]}else{requested},
     };
     let mut input:Vec<Value>=history.iter().map(|t|json!({"role":t.role,"content":t.content})).collect();
@@ -400,7 +417,7 @@ async fn ask_inner(host:&Host,s:&Settings,p:&Profile,instructions:&str,history:&
         check_prompt_access(access)?;
         let mut body=match id {
             "gemini" => crate::gemini::text_body(&contents, instructions, &defs, p.web_search),
-            "grok"=>{let tools:Vec<_>=defs.iter().filter(|d|d["type"]=="function").map(|d|json!({"type":"function","function":{"name":d["name"],"description":d["description"],"parameters":d["parameters"]}})).collect();let mut body=json!({"model":model,"messages":messages,"stream":false});if !tools.is_empty(){body["tools"]=tools.into();}body},
+            "grok"|"openai_compat"=>{let tools:Vec<_>=defs.iter().filter(|d|d["type"]=="function").map(|d|json!({"type":"function","function":{"name":d["name"],"description":d["description"],"parameters":d["parameters"]}})).collect();let mut body=json!({"model":model,"messages":messages,"stream":false});if !tools.is_empty(){body["tools"]=tools.into();}body},
             _=>{let mut tools=defs.clone();if p.web_search{tools.push(json!({"type":"web_search"}));}json!({"model":model,"instructions":instructions,"input":input,"tools":tools,"reasoning":{"effort":crate::chatgpt::effort(model,&p.effort)},"store":false,"stream":false})},
         };
         let response = if id == "gemini" {
@@ -480,7 +497,7 @@ async fn ask_inner(host:&Host,s:&Settings,p:&Profile,instructions:&str,history:&
                 gemini_text_without_pool(&provider, key, &gemini_models, body, &p.gemini_thinking_level, access, on_delta.as_ref()).await?
             }
         } else {
-            send_llm_request(&provider, id, json!({"op":"text","key":key,"model":model,"timeout":answer_limit().as_secs(),"body":body}), answer_limit(), on_delta.as_ref()).await.0?
+            send_llm_request(&provider, id, json!({"op":"text","key":key,"model":model,"base":&s.openai_compat_base,"timeout":answer_limit().as_secs(),"body":body}), answer_limit(), on_delta.as_ref()).await.0?
         };
         check_prompt_access(access)?;
         let (answer,calls)=decode(id,&response)?;
@@ -507,7 +524,7 @@ async fn ask_inner(host:&Host,s:&Settings,p:&Profile,instructions:&str,history:&
         };
         match id {
             "gemini"=>contents.push(response["candidates"][0]["content"].clone()),
-            "grok"=>messages.push(response["choices"][0]["message"].clone()),
+            "grok"|"openai_compat"=>messages.push(response["choices"][0]["message"].clone()),
             _=>input.extend(response["output"].as_array().cloned().unwrap_or_default()),
         }
         let mut gemini_results=vec![];
@@ -521,7 +538,7 @@ async fn ask_inner(host:&Host,s:&Settings,p:&Profile,instructions:&str,history:&
             music_turn.observe_tool(&call.name, &call.arguments, &result);
             match id {
                 "gemini"=>{let mut value=json!({"name":call.name,"response":{"result":result}});if !call.id.is_empty(){value["id"]=call.id.into();}gemini_results.push(json!({"functionResponse":value}));},
-                "grok"=>messages.push(json!({"role":"tool","tool_call_id":call.id,"content":result})),
+                "grok"|"openai_compat"=>messages.push(json!({"role":"tool","tool_call_id":call.id,"content":result})),
                 _=>input.push(json!({"type":"function_call_output","call_id":call.id,"output":result})),
             }
         }
@@ -761,7 +778,7 @@ fn decode(id:&str,response:&Value)->Result<(String,Vec<Call>),String>{
             let parts=response["candidates"][0]["content"]["parts"].as_array().ok_or("Gemini не вернул ответ")?;
             for part in parts {if let Some(text)=part["text"].as_str().filter(|_|part["thought"]!=true){answer.push_str(text);}if part["functionCall"].is_object(){let c=&part["functionCall"];calls.push(Call{name:field(c,"name"),arguments:c["args"].to_string(),id:field(c,"id")});}}
         },
-        "grok"=>{let message=&response["choices"][0]["message"];answer=field(message,"content");for call in message["tool_calls"].as_array().into_iter().flatten(){calls.push(Call{name:field(&call["function"],"name"),arguments:field(&call["function"],"arguments"),id:field(call,"id")});}},
+        "grok"|"openai_compat"=>{let message=&response["choices"][0]["message"];answer=field(message,"content");for call in message["tool_calls"].as_array().into_iter().flatten(){calls.push(Call{name:field(&call["function"],"name"),arguments:field(&call["function"],"arguments"),id:field(call,"id")});}},
         _=>{for item in response["output"].as_array().ok_or("OpenAI не вернул output")?{match item["type"].as_str(){Some("function_call")=>calls.push(Call{name:field(item,"name"),arguments:field(item,"arguments"),id:field(item,"call_id")}),Some("message")=>for part in item["content"].as_array().into_iter().flatten(){if part["type"]=="output_text"{answer.push_str(&field(part,"text"));}},_=>{}}}},
     }
     if calls.len()>32{return Err("Модель вернула слишком много инструментов".into());}Ok((answer,calls))

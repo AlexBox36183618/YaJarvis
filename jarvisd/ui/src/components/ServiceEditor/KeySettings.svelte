@@ -11,6 +11,26 @@
   let append = $derived(service.on && ["gemini", "elevenlabs"].includes(id));
   let keyDraft = $state("");
   let savingTtsStream = $state(false);
+  let baseDraft = $state("");
+  let baseTouched = $state(false);
+  let savingBase = $state(false);
+  $effect(() => {
+    if (!baseTouched) baseDraft = snapshot.settings?.openai_compat_base ?? "";
+  });
+  async function saveBase() {
+    if (savingBase) return;
+    savingBase = true;
+    try {
+      await api("PUT", "/api/settings", { openai_compat_base: baseDraft.trim() });
+      baseTouched = false;
+      await refresh?.();
+      toast("Адрес сервера сохранён");
+    } catch (error) {
+      toast(error.message || "Не удалось сохранить адрес", true);
+    } finally {
+      savingBase = false;
+    }
+  }
 
   async function toggleGeminiTtsStream(next) {
     if (savingTtsStream) return;
@@ -111,6 +131,18 @@
   </ul></div>
 {/if}
 
+{#if id === "openai_compat"}
+  <div class="f">
+    <label for="k-openai_compat-base">Адрес сервера</label>
+    <div class="row">
+      <input type="text" id="k-openai_compat-base" placeholder="https://api.proxyapi.ru" autocomplete="off"
+        bind:value={baseDraft} oninput={() => (baseTouched = true)}>
+      <button type="button" class="btn save" disabled={savingBase} onclick={saveBase}>Сохранить адрес</button>
+    </div>
+    <small>Без <code>/v1</code> — путь добавится сам. Подойдёт ProxyAPI, Ollama, vLLM, LiteLLM. Модель задаётся у ассистента в разделе «Мозг».</small>
+  </div>
+{/if}
+
 <div class="f">
   <label for={"k-" + id}>{id === "yandex" ? "OAuth-токен Яндекс ID" : append ? "Ещё ключ — в запас" : service.on ? "Новый ключ" : "Ключ"}</label>
   <div class="row">
@@ -137,6 +169,11 @@
         <li>Откройте console.x.ai и войдите.</li>
         <li>Пополните баланс (Billing → Credits) — без кредитов ключ не работает.</li>
         <li>API Keys → Create API key, скопируйте ключ (начинается с xai-) и вставьте сюда.</li>
+      {:else if id === "openai_compat"}
+        <li>Проплаченный шлюз: адрес <code>https://api.proxyapi.ru</code>, ключ — из личного кабинета ProxyAPI.</li>
+        <li>Свой сервер: <code>http://192.168.1.20:11434</code> для Ollama, <code>:8000</code> для vLLM, <code>:4000</code> для LiteLLM.</li>
+        <li>Ключ нужен, только если сервер его требует: у локального можно оставить поле пустым.</li>
+        <li>Модель указывается у ассистента: «Мозг» → модель, например <code>deepseek-chat</code>.</li>
       {:else}
         <li>В <a href="https://oauth.yandex.ru/client/new/" target="_blank" rel="noopener">Яндекс OAuth</a> создайте приложение «Для доступа к API или отладки». В разделе «Доступы» добавьте оба разрешения.</li>
         <li>Укажите Redirect URI <code>https://oauth.yandex.ru/verification_code</code> и сохраните приложение.</li>

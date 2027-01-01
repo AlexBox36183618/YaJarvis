@@ -158,9 +158,12 @@ export const voicePlugin = (engine) => ({ live: "openai", eleven_realtime: "elev
 export const voiceEnabled = (engine) => {
   if (!engine) return false;
   const id = voicePlugin(engine);
-  const builtin = S.plugins?.builtin || BUILTIN_VOICE;
-  return builtin.includes(id) || !!S.plugins?.enabled?.includes(id);
+  const builtin = S?.plugins?.builtin || BUILTIN_VOICE;
+  return builtin.includes(id) || !!S?.plugins?.enabled?.includes(id);
 };
+// Встроенные текстовые провайдеры ядра. Как и BUILTIN_VOICE — запас на случай, когда ядро
+// не прислало plugins.builtin_text: без запаса пункт «Свой сервер» в «Мозге» молча исчезает.
+export const BUILTIN_TEXT = ["openai_compat"];
 export const isClassicProfile = (p) => !!p && p.engine !== "eleven_realtime" && (p.mode === "classic" || p.engine === "elevenlabs" || p.engine === "classic");
 export const sttReady = (id) => ["openai", "elevenlabs", "gemini"].includes(id) ? voiceEnabled(id) : (S.stt_plugins || []).some((x) => x.id === id);
 export const ttsReady = (id) => id === "none" ? true : ["openai", "elevenlabs", "gemini"].includes(id) ? voiceEnabled(id) : (S.tts_plugins || []).some((x) => x.id === id);

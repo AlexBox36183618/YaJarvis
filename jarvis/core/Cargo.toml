@@ -18,7 +18,7 @@ path = "src/main.rs"
 [dependencies]
 jarvis-plugin-sdk = { path = "../plugin-sdk", features = ["process"] }
 jarvis-chatgpt = { path = "../modules/chatgpt" }
-jarvis-cloud = { path = "../modules/cloud", features = ["openai", "gemini", "grok", "elevenlabs"] }
+jarvis-cloud = { path = "../modules/cloud", features = ["openai", "gemini", "grok", "elevenlabs", "openai_compat"] }
 jarvis-native-plugins = { path = "../native-plugins", optional = true }
 jarvis-station = { path = "../station-runtime" }
 jarvis-station2-ezsp = { path = "../modules/station2-ezsp" }

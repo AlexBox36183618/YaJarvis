@@ -12,9 +12,9 @@ const CONN = { open: "", net: {}, tab: "svc" };
 let connectionView;
 const servicePlugin = (id) => S.providers?.[id]?.plugin || "home";
 
-export const NET_NAMES = { chatgpt: "ChatGPT", openai: "OpenAI", gemini: "Gemini", grok: "Grok", elevenlabs: "ElevenLabs", youtube: "YouTube", vpn: "VPN" };
+export const NET_NAMES = { chatgpt: "ChatGPT", openai: "OpenAI", gemini: "Gemini", grok: "Grok", openai_compat: "Свой сервер", elevenlabs: "ElevenLabs", youtube: "YouTube", vpn: "VPN" };
 export const VPN_NAMES = [["chatgpt", "Подписка ChatGPT"], ["openai", "OpenAI"], ["gemini", "Google Gemini"], ["grok", "xAI Grok"],
-  ["elevenlabs", "ElevenLabs"], ["youtube", "YouTube"], ["smartlife", "Smart Life"], ["xiaomi", "Xiaomi Home"], ["gdrive", "Google Диск"], ["yandex", "Яндекс"], ["plugins", "Плагины"]];
+  ["elevenlabs", "ElevenLabs"], ["openai_compat", "Свой OpenAI-совместимый сервер"], ["youtube", "YouTube"], ["smartlife", "Smart Life"], ["xiaomi", "Xiaomi Home"], ["gdrive", "Google Диск"], ["yandex", "Яндекс"], ["plugins", "Плагины"]];
 
 function homeProvider(id, mono, name, about, more) {
   const provider = S[id] || {};
@@ -66,6 +66,9 @@ export function connDefs() {
       more: "Какой движок отвечает, выбирается у ассистента." }),
     key("grok", { mono: "xA", name: "xAI Grok", place: "xai-…", optional: true, about: "Grok Voice — сам ищет в интернете",
       more: "Какой движок отвечает, выбирается у ассистента." }),
+    key("openai_compat", { mono: "API", name: "Свой OpenAI-совместимый сервер", place: "ключ (можно пусто)", optional: true,
+        about: "Любой сервер с OpenAI-совместимым API: ProxyAPI, Ollama, vLLM, LiteLLM. Адрес вводится в этой карточке",
+        more: "Модель выбирается у ассистента → «Мозг» (например deepseek-chat или deepseek/deepseek-v4.1-flash)." }),
     key("elevenlabs", { mono: "11", name: "ElevenLabs", place: "sk_…", optional: true,
       about: "Распознавание речи и голоса классического режима. Выбирается в настройках ассистента → Мозг" }),
     key("yandex", { group: "home", plugin: servicePlugin("yandex"), mono: "Я", name: "Яндекс Умный дом", place: "y0_…",

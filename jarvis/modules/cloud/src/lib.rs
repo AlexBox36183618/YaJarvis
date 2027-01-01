@@ -5,6 +5,29 @@ use base64::{Engine,engine::general_purpose::STANDARD};
 pub type Socket=tokio_tungstenite::WebSocketStream<reqwest::Upgraded>;
 pub use tokio_tungstenite::tungstenite::Message;
 
+/// Адрес по умолчанию для «своего OpenAI-совместимого сервера».
+#[cfg(feature = "openai_compat")]
+pub const COMPAT_DEFAULT_BASE: &str = "https://api.proxyapi.ru/";
+
+/// Приводит адрес к виду «.../» и убирает хвост `/v1`, чтобы путь склеился один раз.
+#[cfg(feature = "openai_compat")]
+fn normalize_base(raw: &str) -> Result<reqwest::Url, String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    let base = trimmed.strip_suffix("/v1").unwrap_or(trimmed);
+    reqwest::Url::parse(&format!("{base}/")).map_err(|_| "Неверный адрес сервера".to_string())
+}
+
+/// Адрес своего сервера: из настроек (`body.base`) или по умолчанию.
+#[cfg(feature = "openai_compat")]
+fn compat_url(params: &Value, path: &str) -> Result<reqwest::Url, String> {
+    let raw = params
+        .get("base")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(COMPAT_DEFAULT_BASE);
+    normalize_base(raw)?.join(path).map_err(|e| e.to_string())
+}
+
 pub struct Provider {
     id:&'static str,
     base:reqwest::Url,
@@ -19,6 +42,7 @@ impl Provider {
             #[cfg(feature="gemini")] "gemini"=>("gemini","https://generativelanguage.googleapis.com/"),
             #[cfg(feature="grok")] "grok"=>("grok","https://api.x.ai/"),
             #[cfg(feature="elevenlabs")] "elevenlabs"=>("elevenlabs","https://api.elevenlabs.io/"),
+            #[cfg(feature="openai_compat")] "openai_compat"=>("openai_compat",COMPAT_DEFAULT_BASE),
             _=>return Err("Провайдер не включён в сборку".into()),
         };
         Ok(Self{id,base:reqwest::Url::parse(url).map_err(|e|e.to_string())?,client:Mutex::default(),stream_client:Mutex::default(),websocket:Mutex::default()})
@@ -223,7 +247,15 @@ impl Provider {
                     "elevenlabs" => "v1/user/subscription",
                     _ => "v1/models",
                 };
-                client.get(self.base.join(path).map_err(|e| e.to_string())?)
+                #[cfg(feature = "openai_compat")]
+                let url = if self.id == "openai_compat" {
+                    compat_url(params, path)?
+                } else {
+                    self.base.join(path).map_err(|e| e.to_string())?
+                };
+                #[cfg(not(feature = "openai_compat"))]
+                let url = self.base.join(path).map_err(|e| e.to_string())?;
+                client.get(url)
             }
             #[cfg(feature = "openai")]
             ("openai", "text") => client
@@ -233,6 +265,11 @@ impl Provider {
             #[cfg(feature = "grok")]
             ("grok", "text") => client
                 .post(self.base.join("v1/chat/completions").unwrap())
+                .timeout(text_timeout(params))
+                .json(&params["body"]),
+            #[cfg(feature = "openai_compat")]
+            ("openai_compat", "text") => client
+                .post(compat_url(params, "v1/chat/completions")?)
                 .timeout(text_timeout(params))
                 .json(&params["body"]),
             #[cfg(feature = "gemini")]
@@ -457,7 +494,9 @@ impl Provider {
             let valid = match self.id {
                 "gemini" => value["models"].is_array(),
                 "elevenlabs" => value["character_limit"].is_number(),
-                _ => value["data"].is_array(),
+                // Свой сервер: к этому месту доходят только при HTTP 200, форму списка не проверяем.
+                "openai_compat" => !value.is_null(),
+                _ => value["data"].is_array() || value["models"].is_array(),
             };
             if !valid {
                 return Err("Провайдер не подтвердил API-ключ".into());
@@ -542,7 +581,7 @@ impl Provider {
         on_delta: tokio::sync::mpsc::UnboundedSender<String>,
     ) -> Result<Value, String> {
         let op = params["op"].as_str().unwrap_or("");
-        if op != "text" || !matches!(self.id, "openai" | "grok" | "gemini") {
+        if op != "text" || !matches!(self.id, "openai" | "grok" | "gemini" | "openai_compat") {
             return self.request(params, network).await;
         }
         let key = params["key"].as_str().unwrap_or("").trim();
@@ -570,6 +609,15 @@ impl Provider {
                     body["stream"] = json!(true);
                     Ok(client
                         .post(self.base.join("v1/chat/completions").unwrap())
+                        .header("Accept", "text/event-stream")
+                        .json(&body))
+                }
+                #[cfg(feature = "openai_compat")]
+                "openai_compat" => {
+                    let mut body = params["body"].clone();
+                    body["stream"] = json!(true);
+                    Ok(client
+                        .post(compat_url(&params, "v1/chat/completions")?)
                         .header("Accept", "text/event-stream")
                         .json(&body))
                 }
@@ -640,6 +688,8 @@ impl Provider {
             "openai" => read_openai_responses_sse(response, &on_delta, send_timeout).await,
             #[cfg(feature = "grok")]
             "grok" => read_chat_completions_sse(response, &on_delta, send_timeout).await,
+            #[cfg(feature = "openai_compat")]
+            "openai_compat" => read_chat_completions_sse(response, &on_delta, send_timeout).await,
             #[cfg(feature = "gemini")]
             "gemini" => read_gemini_sse(response, &on_delta, send_timeout).await,
             _ => Err(format!("{} не поддерживает потоковый текст", self.id)),
@@ -647,7 +697,7 @@ impl Provider {
     }
 }
 
-#[cfg(any(feature = "openai", feature = "grok", feature = "gemini"))]
+#[cfg(any(feature = "openai", feature = "grok", feature = "gemini", feature = "openai_compat"))]
 async fn read_sse_events(
     mut response: reqwest::Response,
     first_timeout: Duration,
@@ -759,7 +809,7 @@ async fn read_openai_responses_sse(
     Ok(json!({"output": output}))
 }
 
-#[cfg(feature = "grok")]
+#[cfg(any(feature = "grok", feature = "openai_compat"))]
 async fn read_chat_completions_sse(
     response: reqwest::Response,
     on_delta: &tokio::sync::mpsc::UnboundedSender<String>,

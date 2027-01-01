@@ -1,4 +1,4 @@
-import { S, classicEnabled, voiceEnabled } from "#state/panelState.js";
+import { BUILTIN_TEXT, S, classicEnabled, voiceEnabled } from "#state/panelState.js";
 import { pluginModels, usesOpenAiModel } from "../profileDraft.js";
 
 const engines = [
@@ -69,6 +69,7 @@ const defaultStt = { elevenlabs: "scribe_v2", openai: "gpt-4o-mini-transcribe", 
 const defaultTts = { elevenlabs: "eleven_flash_v2_5", openai: "gpt-4o-mini-tts", gemini: "gemini-3.1-flash-tts-preview" };
 const textProviders = [
   ["openai", "OpenAI"], ["chatgpt", "ChatGPT по подписке"], ["gemini", "Google Gemini"], ["grok", "xAI Grok"],
+  ["openai_compat", "Свой сервер"],
 ];
 const defaultTextProviders = [
   ["", "Автовыбор (OpenAI / Gemini / Grok / ChatGPT)"],
@@ -102,13 +103,29 @@ export function liveDelegateOptions(profile, plugins = []) {
     current, `${current} (недоступен)`);
 }
 
-function providerOptions(builtins, plugins = [], current, { prefix = [], suffix = [] } = {}) {
+/**
+ * Встроенные текстовые провайдеры. Ядро прислало список (пусть пустой) — верим ядру;
+ * поля нет вовсе (старое ядро) — используем запас панели, чтобы пункт не исчезал.
+ */
+export const embeddedTextProviders = (plugins) => (Array.isArray(plugins?.builtin_text) ? plugins.builtin_text : BUILTIN_TEXT);
+
+const textProviderEnabled = (id, plugins) => embeddedTextProviders(plugins).includes(id) || voiceEnabled(id);
+
+function providerOptions(builtins, plugins = [], current, { prefix = [], suffix = [], available = voiceEnabled } = {}) {
   const options = builtins.flatMap(([id, name]) => {
-    if (voiceEnabled(id)) return [[id, name]];
+    if (available(id)) return [[id, name]];
     return current === id ? [[id, `${name} (отключён)`]] : [];
   });
   const base = [...prefix, ...options, ...plugins.map(({ id, name }) => [id, name]), ...suffix];
   return optionsWithCurrent(base, current, `${current} (отключён)`);
+}
+
+/** Список «Мозг → Текстовая модель». Вынесен отдельно: так его проверяет тест. */
+export function llmOptions(plugins, current, pluginsInfo) {
+  return providerOptions(textProviders, plugins, current, {
+    prefix: defaultTextProviders,
+    available: (id) => textProviderEnabled(id, pluginsInfo),
+  });
 }
 
 function modelOptions(models, defaults, provider, current) {
@@ -151,7 +168,7 @@ export function brainOptions(state, profile) {
   return {
     providers: {
       stt: providerOptions([["elevenlabs", "ElevenLabs Scribe"], ["openai", "OpenAI"], ["gemini", "Google Gemini"]], state.stt_plugins, profile.stt_engine),
-      llm: providerOptions(textProviders, state.text_plugins, profile.llm_engine, { prefix: defaultTextProviders }),
+      llm: llmOptions(state.text_plugins, profile.llm_engine, state.plugins),
       tts: providerOptions([["elevenlabs", "ElevenLabs"], ["openai", "OpenAI"], ["gemini", "Google Gemini"]], state.tts_plugins, profile.tts_engine, { suffix: [["alice", "Алиса (голос колонки)"], noneTtsProvider] }),
       text: optionsWithCurrent((state.text_plugins || []).map(({ id, name }) => [id, name]),
         profile.llm_plugin, `${profile.llm_plugin} (отключён)`),

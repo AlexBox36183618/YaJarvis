@@ -2984,7 +2984,14 @@ impl Host {
         let g = self.inner.lock().unwrap();
         let inst: Vec<&String> = g.plugins.keys().collect();
         let on: Vec<&String> = g.plugins.keys().filter(|id| g.state.get(*id).is_some_and(|s| s.enabled)).collect();
-        json!({"installed": inst, "enabled": on, "builtin": modules::EMBEDDED_VOICE_IDS})
+        json!({
+            "installed": inst,
+            "enabled": on,
+            // Голосовые и текстовые встроенные провайдеры — разные списки: панель показывает
+            // голосовые в списках движков, а текстовые (свой сервер) — в «Мозге».
+            "builtin": modules::EMBEDDED_VOICE_IDS,
+            "builtin_text": modules::EMBEDDED_TEXT_IDS
+        })
     }
 
     /// Сторонние плагины с правом `network` (для индивидуальных переключателей VPN).
@@ -3249,6 +3256,7 @@ mod tests {
         }
         assert_eq!(host.provider("chatgpt").unwrap().request("login.status", Value::Null, Duration::from_secs(2)).await.unwrap(), Value::Null);
         assert_eq!(host.summary()["builtin"], json!(modules::EMBEDDED_VOICE_IDS));
+        assert_eq!(host.summary()["builtin_text"], json!(modules::EMBEDDED_TEXT_IDS));
 
         let fake_zip = install::tests::make_zip(&[
             ("plugin.json", r#"{"id":"chatgpt","name":"Old","version":"0.2.5","kind":"rust","category":"assistant","main":"plugin","api":1,"provides":["chatgpt"]}"#),

@@ -1,7 +1,7 @@
 import { realtimeDraft } from "./realtimeDraft.js";
 import { isClassicProfile, profileWakeWords, voiceEnabled } from "#state/panelState.js";
 
-export const builtInLlm = ["", "openai", "chatgpt", "gemini", "grok", "local"];
+export const builtInLlm = ["", "openai", "chatgpt", "gemini", "grok", "openai_compat", "local"];
 export const usesOpenAiModel = (engine) => ["", "openai", "chatgpt"].includes(engine);
 
 /** Плагин-провайдер, который отдал списку моделей (select-настройка `model` / `stt_model`). */
