@@ -143,6 +143,27 @@ pub struct Setting {
     pub add_label: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub item_label: String,
+    /// `table`: ключ поля записи, по которому строки группируются в интерфейсе.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub group_by: String,
+    /// `table`: название группы для записей с пустым значением `group_by`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub group_none_label: String,
+    /// `table`: подпись кнопки создания группы.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub add_group_label: String,
+    /// `table`: `false` — редактор записи в модальном окне (на мобильном — нижняя шторка); иначе — встроенная форма под строкой.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inline_editor: Option<bool>,
+    /// `table`: переключатель слева от строки для bool-поля `enabled` (само поле скрыто в форме).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub row_toggle: bool,
+    /// `table`: список записей прокручивается внутри ограниченной области.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub scroll: bool,
+    /// Вложенное поле коллекции: не показывать в форме редактирования записи.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub reorder: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -321,6 +342,45 @@ fn validate_settings(fields: &[Setting], depth: usize) -> Result<(), String> {
                 if s.max_items == Some(0) {
                     return Err(format!("settings: «{}»: max_items должен быть > 0", s.key));
                 }
+                if s.kind == "table" && !s.group_by.is_empty() {
+                    let group_key = s.group_by.trim();
+                    if s.group_by != group_key {
+                        return Err(format!(
+                            "settings: «{}»: group_by не должен содержать пробелы по краям",
+                            s.key
+                        ));
+                    }
+                    match s.fields.iter().find(|f| f.key == group_key) {
+                        None => {
+                            return Err(format!(
+                                "settings: «{}»: group_by «{}» не найдено в fields",
+                                s.key, group_key
+                            ));
+                        }
+                        Some(field) if field.kind == "password" => {
+                            return Err(format!("settings: «{}»: нельзя группировать по паролю", s.key));
+                        }
+                        Some(group_field) if is_collection_kind(&group_field.kind) => {
+                            return Err(format!(
+                                "settings: «{}»: group_by «{}» должно ссылаться на скалярное поле",
+                                s.key, group_key
+                            ));
+                        }
+                        Some(_) => {}
+                    }
+                }
+                if s.kind == "table"
+                    && s.row_toggle
+                    && !s
+                        .fields
+                        .iter()
+                        .any(|f| f.key == "enabled" && f.kind == "bool")
+                {
+                    return Err(format!(
+                        "settings: «{}»: row_toggle требует поле enabled с типом bool",
+                        s.key
+                    ));
+                }
                 for col in &s.columns {
                     if !s.fields.iter().any(|f| f.key == col.key) {
                         return Err(format!(
@@ -488,6 +548,9 @@ pub struct Manifest {
     /// Плагины, без которых этот работает не полностью: только подсказка и предупреждение в логе.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub depends: Vec<String>,
+    /// Плагин принимает поток и не умеет искать музыку.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub music_receiver: bool,
     /// Что добавляет плагин (`types.rs`): по этому полю фильтрует каталог.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub types: Vec<String>,
@@ -1266,6 +1329,9 @@ pub struct MusicProvider {
     pub pushes_state: bool,
     /// Обязательные настройки (вход, токен) заполнены.
     pub ready: bool,
+    /// Пассивный приёмник (`music_receiver: true`):
+    /// не показывается в списке плееров и не выбирается по умолчанию, но работает при активном потоке.
+    pub hidden: bool,
 }
 
 pub struct Plugin {
@@ -2059,8 +2125,8 @@ impl Host {
             .map(|plugin| json!({"id": plugin.manifest.id, "name": plugin.manifest.name})).collect()
     }
 
-    /// Запущенные музыкальные провайдеры (с `provides: ["music"]` или `["youtube"]`).
-    pub fn music_providers(&self) -> Vec<MusicProvider> {
+    /// Все запущенные музыкальные провайдеры, включая пассивные приёмники (`hidden: true`).
+    pub fn all_music_providers(&self) -> Vec<MusicProvider> {
         let installed = self.inner.lock().unwrap();
         let mut out: Vec<MusicProvider> = installed
             .plugins
@@ -2078,12 +2144,14 @@ impl Host {
                         _ => true,
                     })
                 });
+                let hidden = plugin.manifest.music_receiver;
                 Some(MusicProvider {
                     id: plugin.manifest.id.clone(),
                     name: plugin.manifest.name.clone(),
                     runtime: runtime.clone(),
                     pushes_state: runtime.pushes_music_state(),
                     ready,
+                    hidden,
                 })
             })
             .collect();
@@ -2091,16 +2159,20 @@ impl Host {
         out
     }
 
+    /// Видимые музыкальные провайдеры для списка плееров, поиска и выбора по умолчанию.
+    pub fn music_providers(&self) -> Vec<MusicProvider> {
+        self.all_music_providers().into_iter().filter(|p| !p.hidden).collect()
+    }
+
     pub fn has_music_provider(&self) -> bool {
         let installed = self.inner.lock().unwrap();
-        installed
-            .plugins
-            .values()
-            .any(|plugin| plugin.rt.as_ref().is_some_and(|rt| rt.supports_music(&plugin.manifest)))
+        installed.plugins.values().any(|p| {
+            !p.manifest.music_receiver && p.rt.as_ref().is_some_and(|rt| rt.supports_music(&p.manifest))
+        })
     }
 
     pub fn music_provider(&self, id: &str) -> Option<MusicProvider> {
-        self.music_providers().into_iter().find(|p| p.id == id)
+        self.all_music_providers().into_iter().find(|p| p.id == id)
     }
 
     pub async fn plugin_chat(
@@ -3328,6 +3400,91 @@ mod tests {
             }]
         })).unwrap());
         assert!(m.validate().unwrap_err().contains("глубина"));
+    }
+
+    #[test]
+    fn table_group_controls_manifest_validation_and_backward_compatible_serialization() {
+        let mut m = Manifest {
+            id: "android-tv".into(),
+            name: "Android TV".into(),
+            kind: "lua".into(),
+            main: "main.lua".into(),
+            category: "home".into(),
+            settings: serde_json::from_value(json!([{
+                "key": "commands",
+                "label": "Команды",
+                "type": "table",
+                "reorder": true,
+                "max_items": 50,
+                "group_by": "group",
+                "group_none_label": "Без группы",
+                "add_group_label": "Создать группу",
+                "inline_editor": false,
+                "row_toggle": true,
+                "scroll": true,
+                "columns": [{"key": "name", "label": "Название"}],
+                "fields": [
+                    {"key": "name", "label": "Название", "type": "text"},
+                    {"key": "group", "label": "Группа", "type": "text", "hidden": true},
+                    {"key": "enabled", "label": "Включено", "type": "bool", "hidden": true}
+                ]
+            }])).unwrap(),
+            ..Default::default()
+        };
+        assert_eq!(m.validate(), Ok(()));
+        let table = &m.settings[0];
+        assert_eq!(table.group_by, "group");
+        assert_eq!(table.group_none_label, "Без группы");
+        assert_eq!(table.add_group_label, "Создать группу");
+        assert_eq!(table.inline_editor, Some(false));
+        assert!(table.row_toggle && table.scroll);
+        assert!(table.fields.iter().any(|f| f.key == "group" && f.hidden));
+        assert!(table.fields.iter().any(|f| f.key == "enabled" && f.hidden));
+        // Явный inline_editor: false должен сохраняться в JSON (так его задаёт android-tv 0.10.2).
+        let table_json = serde_json::to_value(table).unwrap();
+        assert_eq!(table_json.get("inline_editor"), Some(&json!(false)));
+
+        // Старые манифесты без новых ключей сериализуются как раньше.
+        let legacy: Setting = serde_json::from_value(json!({
+            "key": "title",
+            "label": "Заголовок",
+            "type": "text"
+        })).unwrap();
+        let legacy_json = serde_json::to_value(&legacy).unwrap();
+        for key in [
+            "group_by", "group_none_label", "add_group_label",
+            "inline_editor", "row_toggle", "scroll", "hidden",
+        ] {
+            assert!(legacy_json.get(key).is_none(), "лишний ключ {key}");
+        }
+
+        // group_by должен ссылаться на существующее скалярное поле.
+        let mut missing = m.clone();
+        missing.settings[0].group_by = " ".into();
+        assert!(missing.validate().unwrap_err().contains("group_by"));
+        missing.settings[0].group_by = "missing".into();
+        assert!(missing.validate().unwrap_err().contains("group_by"));
+
+        let mut collection_target: Vec<Setting> = serde_json::from_value(json!([{
+            "key": "commands",
+            "label": "Команды",
+            "type": "table",
+            "group_by": "nested",
+            "fields": [
+                {"key": "nested", "type": "repeater", "fields": [{"key": "x", "type": "text"}]}
+            ]
+        }])).unwrap();
+        m.settings = std::mem::take(&mut collection_target);
+        assert!(m.validate().unwrap_err().contains("скалярное поле"));
+
+        let no_enabled: Manifest = serde_json::from_value(json!({
+            "id": "test", "name": "Test", "kind": "lua", "main": "main.lua", "category": "home",
+            "settings": [{
+                "key": "commands", "label": "Команды", "type": "table", "row_toggle": true,
+                "fields": [{"key": "enabled", "type": "text"}]
+            }]
+        })).unwrap();
+        assert!(no_enabled.validate().unwrap_err().contains("row_toggle"));
     }
 
     #[tokio::test]
